@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Student Dashboard - HCRMS</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<script>
+if (localStorage.getItem("userRole") !== "student") {
+  alert("Access denied");
+  window.location.href = "login.html";
+}
+</script>
+
+<h2>Student Dashboard</h2>
+<button onclick="logout()" style="float:right;">Logout</button>
+
+<div style="margin-bottom:20px; font-size:16px;">
+  <strong>Name:</strong> <span id="studentName"></span><br>
+  <strong>Username:</strong> <span id="studentUsername"></span><br>
+  <strong>Room No:</strong> <span id="studentRoom"></span>
+</div>
+
+<hr>
+
+<h3>Complaints</h3>
+<button onclick="goToComplaint()">Submit Complaint</button>
+
+<hr>
+
+<h3>Attendance</h3>
+<button onclick="markAttendance()">Mark Attendance</button>
+<button onclick="loadMyAttendance()" style="margin-left: 10px;">View My Attendance History</button>
+
+<table border="1" style="margin-top: 10px; width: 100%;">
+  <thead>
+    <tr>
+      <th>Date</th>
+      <th>Status</th>
+    </tr>
+  </thead>
+  <tbody id="myAttendanceTable">
+    <tr><td colspan="2">Click "View My Attendance History" to check your attendance records</td></tr>
+  </tbody>
+</table>
+
+<hr>
+
+<h3>Meal Preference (Per Time Slot)</h3>
+
+<label for="timeSlot">Select Time Slot:</label>
+<select id="timeSlot" onchange="updateMealOptions()">
+  <option value="">Select Time Slot</option>
+  <option value="Morning">Morning</option>
+  <option value="Afternoon">Afternoon</option>
+  <option value="Evening">Evening</option>
+  <option value="Night">Night</option>
+</select>
+
+<br><br>
+
+<label for="mealType">Select Meal Type:</label>
+<select id="mealType">
+  <option value="">Select Meal Type</option>
+  <option value="Veg">Veg</option>
+  <option value="Non-Veg">Non-Veg</option>
+</select>
+
+<button onclick="submitMeal()">Submit Meal</button>
+
+<div id="mealStatus" style="margin-top: 10px; font-size: 14px; color: red;"></div>
+
+<hr>
+<h3>My Meal Entries</h3>
+<button onclick="loadMyMealEntries()">View My Meal Entries</button>
+
+<table border="1" style="margin-top: 10px; width: 100%;">
+  <thead>
+    <tr>
+      <th>Date</th>
+      <th>Time Slot</th>
+      <th>Meal Type</th>
+    </tr>
+  </thead>
+  <tbody id="myMealTable">
+    <tr><td colspan="3">Click "View My Meal Entries" to see your submitted meals</td></tr>
+  </tbody>
+</table>
+
+<hr>
+<h3>My Complaints</h3>
+<button onclick="loadMyComplaints()">View My Complaints</button>
+
+<table>
+  <thead>
+    <tr>
+      <th>Category</th>
+      <th>Description</th>
+      <th>Status</th>
+      <th>Date</th>
+    </tr>
+  </thead>
+  <tbody id="myComplaintTable">
+    <tr><td colspan="4">Click "View My Complaints"</td></tr>
+  </tbody>
+</table>
+
+<script>
+/* Load student details */
+document.getElementById("studentName").innerText =
+  localStorage.getItem("userName") || "";
+
+document.getElementById("studentUsername").innerText =
+  localStorage.getItem("username") || "";
+
+document.getElementById("studentRoom").innerText =
+  localStorage.getItem("roomNo") || "-";
+
+/* Go to complaint page */
+function goToComplaint() {
+  window.location.href = "complaint.html";
+}
+
+/* Mark attendance */
+function markAttendance() {
+  fetch("http://localhost:5000/api/attendance/mark", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    username: localStorage.getItem("username"),
+    student_name: localStorage.getItem("userName")
+  })
+})
+  .then(res => res.json())
+  .then(data => alert(data.message || data.error))
+  .catch(() => alert("Attendance failed"));
+}
+
+/* Update meal options based on available preferences for selected time slot */
+function updateMealOptions() {
+  const timeSlot = document.getElementById("timeSlot").value;
+  const mealTypeSelect = document.getElementById("mealType");
+  const statusDiv = document.getElementById("mealStatus");
+  
+  if (!timeSlot) {
+    mealTypeSelect.innerHTML = '<option value="">Select Meal Type</option>';
+    statusDiv.innerText = "";
+    return;
+  }
+
+  /* Fetch meal preferences */
+  fetch("http://localhost:5000/api/meal-preferences")
+    .then(res => res.json())
+    .then(prefs => {
+      const pref = prefs.find(p => p.time_slot === timeSlot);
+      if (!pref) {
+        statusDiv.innerText = "Time slot not available";
+        mealTypeSelect.innerHTML = '<option value="">Select Meal Type</option>';
+        return;
+      }
+
+      // Veg is always available, Non-Veg is conditional
+      let html = '<option value="">Select Meal Type</option>';
+      html += '<option value="Veg">Veg (Always Available)</option>';
+      
+      if (pref.non_veg_available) {
+        html += '<option value="Non-Veg">Non-Veg</option>';
+        statusDiv.innerText = "";
+      } else {
+        statusDiv.innerText = "⚠️ Non-Veg not available for this time slot";
+      }
+
+      mealTypeSelect.innerHTML = html;
+    })
+    .catch(() => {
+      statusDiv.innerText = "Failed to load preferences";
+    });
+}
+
+/* Submit meal with time slot and live enable/disable check */
+function submitMeal() {
+  const timeSlot = document.getElementById("timeSlot").value;
+  const mealType = document.getElementById("mealType").value;
+  
+  if (!timeSlot) {
+    alert("Please select a time slot");
+    return;
+  }
+  
+  if (!mealType) {
+    alert("Please select meal preference");
+    return;
+  }
+
+  /* Check if meal is enabled */
+  fetch("http://localhost:5000/api/meal-status")
+    .then(res => res.json())
+    .then(statusData => {
+      if (!statusData.enabled) {
+        alert("Meal entry is disabled by hostel committee");
+        return;
+      }
+
+      /* If enabled, submit meal */
+      fetch("http://localhost:5000/api/meal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          student_name: localStorage.getItem("userName"),
+          username: localStorage.getItem("username"),
+          meal_type: mealType,
+          time_slot: timeSlot
+        })
+      })
+      .then(res => res.json())
+      .then(data => {
+        if (data.message) {
+          alert(data.message);
+          /* Reset form */
+          document.getElementById("timeSlot").value = "";
+          document.getElementById("mealType").value = "";
+          updateMealOptions();
+        } else {
+          alert(data.error);
+        }
+      })
+      .catch(() => alert("Meal submission failed"));
+    })
+    .catch(() => alert("Unable to check meal status"));
+}
+
+/* Load student's meal entries */
+function loadMyMealEntries() {
+  const username = localStorage.getItem("username");
+
+  fetch(`http://localhost:5000/api/meal-entries/${username}`)
+    .then(res => res.json())
+    .then(data => {
+      const table = document.getElementById("myMealTable");
+      table.innerHTML = "";
+
+      if (data.length === 0) {
+        table.innerHTML = "<tr><td colspan='3'>No meal entries submitted yet</td></tr>";
+        return;
+      }
+
+      data.forEach(m => {
+        // Format date as YYYY-MM-DD
+        const dateObj = new Date(m.date + 'T00:00:00');
+        const formattedDate = dateObj.toISOString().split('T')[0];
+        
+        table.innerHTML += `
+          <tr>
+            <td>${formattedDate}</td>
+            <td>${m.time_slot}</td>
+            <td>${m.meal_type}</td>
+          </tr>
+        `;
+      });
+    })
+    .catch(() => alert("Failed to load meal entries"));
+}
+
+/* Load student's attendance history */
+function loadMyAttendance() {
+  const username = localStorage.getItem("username");
+
+  fetch(`http://localhost:5000/api/attendance-history/${username}`)
+    .then(res => res.json())
+    .then(data => {
+      const table = document.getElementById("myAttendanceTable");
+      table.innerHTML = "";
+
+      if (data.length === 0) {
+        table.innerHTML = "<tr><td colspan='2'>No attendance records found</td></tr>";
+        return;
+      }
+
+      data.forEach(a => {
+        // Format date as YYYY-MM-DD
+        const dateObj = new Date(a.date + 'T00:00:00');
+        const formattedDate = dateObj.toISOString().split('T')[0];
+        
+        // Color code the status
+        const statusColor = a.status === 'Present' ? 'green' : 'red';
+        
+        table.innerHTML += `
+          <tr>
+            <td>${formattedDate}</td>
+            <td style="color: ${statusColor}; font-weight: bold;">${a.status}</td>
+          </tr>
+        `;
+      });
+    })
+    .catch(() => alert("Failed to load attendance history"));
+}
+
+function loadMyComplaints() {
+  const username = localStorage.getItem("username");
+
+  fetch(`http://localhost:5000/api/complaints/student/${username}`)
+    .then(res => res.json())
+    .then(data => {
+      const table = document.getElementById("myComplaintTable");
+      table.innerHTML = "";
+
+      if (data.length === 0) {
+        table.innerHTML =
+          "<tr><td colspan='4'>No complaints submitted yet</td></tr>";
+        return;
+      }
+
+      data.forEach(c => {
+        table.innerHTML += `
+          <tr>
+            <td>${c.category}</td>
+            <td>${c.description}</td>
+            <td>${c.status}</td>
+            <td>${new Date(c.created_at).toLocaleDateString()}</td>
+          </tr>
+        `;
+      });
+    })
+    .catch(() => alert("Failed to load complaints"));
+}
+
+/* Logout */
+function logout() {
+  localStorage.clear();
+  window.location.href = "login.html";
+}
+</script>
+
+</body>
+</html>
+

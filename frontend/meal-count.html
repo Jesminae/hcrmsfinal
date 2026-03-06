@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Meal Count - HCRMS</title>
+  <link rel="stylesheet" href="css/style.css">
+  <style>
+    .meal-section {
+      margin-bottom: 30px;
+      border: 1px solid #ddd;
+      padding: 15px;
+      border-radius: 5px;
+    }
+    .meal-section h4 {
+      margin-top: 0;
+      background: #f5f5f5;
+      padding: 10px;
+      border-radius: 3px;
+    }
+  </style>
+</head>
+<body>
+
+<h2>Meal Count Entry (Per Time Slot)</h2>
+<button onclick="logout()" style="float:right;">Logout</button>
+
+<p>Select your meal preference for each time slot below:</p>
+
+<div id="mealContainer">
+  <p>Loading meal preferences...</p>
+</div>
+
+<button onclick="submitAllMeals()" style="background: green; color: white; padding: 10px 20px; font-size: 16px;">Submit All Meals</button>
+
+<hr>
+
+<h3>My Previous Meal Entries</h3>
+<button onclick="loadMyMealEntries()" style="background: blue; color: white;">View My Entries</button>
+
+<table border="1" style="margin-top: 10px; width: 100%;">
+  <thead>
+    <tr>
+      <th>Date</th>
+      <th>Time Slot</th>
+      <th>Meal Type</th>
+    </tr>
+  </thead>
+  <tbody id="myMealTable">
+    <tr><td colspan="3">Click "View My Entries" to see your submitted meals</td></tr>
+  </tbody>
+</table>
+
+<script>
+/* Check if student is logged in */
+if (localStorage.getItem("userRole") !== "student") {
+  alert("Access denied");
+  window.location.href = "login.html";
+}
+
+let mealSelections = {};
+
+/* Load meal preferences and create forms for each time slot */
+window.onload = function() {
+  fetch("http://localhost:5000/api/meal-preferences")
+    .then(res => res.json())
+    .then(prefs => createMealForms(prefs))
+    .catch(() => alert("Failed to load meal preferences"));
+};
+
+function createMealForms(preferences) {
+  const container = document.getElementById("mealContainer");
+  container.innerHTML = "";
+
+  const timeSlots = ['Morning', 'Afternoon', 'Evening', 'Night'];
+
+  timeSlots.forEach(slot => {
+    const pref = preferences.find(p => p.time_slot === slot);
+    if (!pref) return;
+
+    const section = document.createElement("div");
+    section.className = "meal-section";
+    section.innerHTML = `
+      <h4>${slot}</h4>
+      <label>Select meal preference:</label>
+      <br>
+    `;
+
+    // Veg is always available
+    section.innerHTML += `
+      <label>
+        <input type="radio" name="${slot}" value="Veg" onchange="mealSelections['${slot}'] = 'Veg'">
+        Vegetarian (Always Available)
+      </label>
+      <br>
+    `;
+
+    // Non-Veg is conditional
+    if (pref.non_veg_available) {
+      section.innerHTML += `
+        <label>
+          <input type="radio" name="${slot}" value="Non-Veg" onchange="mealSelections['${slot}'] = 'Non-Veg'">
+          Non-Vegetarian
+        </label>
+        <br>
+      `;
+    } else {
+      section.innerHTML += `
+        <label style="opacity: 0.5;">
+          <input type="radio" name="${slot}" value="Non-Veg" disabled>
+          Non-Vegetarian (Not Available)
+        </label>
+        <br>
+      `;
+    }
+
+    container.appendChild(section);
+  });
+}
+
+/* Submit all meal selections */
+function submitAllMeals() {
+  const timeSlots = ['Morning', 'Afternoon', 'Evening', 'Night'];
+  const validSelections = timeSlots.filter(slot => mealSelections[slot]);
+
+  if (validSelections.length === 0) {
+    alert("Please select at least one meal preference");
+    return;
+  }
+
+  /* Check if meal is enabled */
+  fetch("http://localhost:5000/api/meal-status")
+    .then(res => res.json())
+    .then(statusData => {
+      if (!statusData.enabled) {
+        alert("Meal entry is disabled by hostel committee");
+        return;
+      }
+
+      /* Submit all meals */
+      const promises = validSelections.map(slot => {
+        return fetch("http://localhost:5000/api/meal", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            student_name: localStorage.getItem("userName"),
+            username: localStorage.getItem("username"),
+            meal_type: mealSelections[slot],
+            time_slot: slot
+          })
+        }).then(res => res.json());
+      });
+
+      Promise.all(promises)
+        .then(results => {
+          const errors = results.filter(r => r.error);
+          const successes = results.filter(r => r.message);
+
+          if (successes.length > 0) {
+            alert(`Successfully submitted ${successes.length} meal(s)`);
+          }
+          if (errors.length > 0) {
+            alert(`${errors.length} meal(s) failed: ${errors[0].error}`);
+          }
+
+          /* Reset form */
+          timeSlots.forEach(slot => {
+            const radios = document.querySelectorAll(`input[name="${slot}"]`);
+            radios.forEach(r => r.checked = false);
+            delete mealSelections[slot];
+          });
+        })
+        .catch(() => alert("Meal submission failed"));
+    })
+    .catch(() => alert("Unable to check meal status"));
+}
+
+/* Load student's meal entries */
+function loadMyMealEntries() {
+  const username = localStorage.getItem("username");
+
+  fetch(`http://localhost:5000/api/meal-entries/${username}`)
+    .then(res => res.json())
+    .then(data => {
+      const table = document.getElementById("myMealTable");
+      table.innerHTML = "";
+
+      if (data.length === 0) {
+        table.innerHTML = "<tr><td colspan='3'>No meal entries submitted yet</td></tr>";
+        return;
+      }
+
+      data.forEach(m => {
+        // Format date as YYYY-MM-DD
+        const dateObj = new Date(m.date + 'T00:00:00');
+        const formattedDate = dateObj.toISOString().split('T')[0];
+        
+        table.innerHTML += `
+          <tr>
+            <td>${formattedDate}</td>
+            <td>${m.time_slot}</td>
+            <td>${m.meal_type}</td>
+          </tr>
+        `;
+      });
+    })
+    .catch(() => alert("Failed to load meal entries"));
+}
+
+/* Logout */
+function logout() {
+  localStorage.clear();
+  window.location.href = "login.html";
+}
+</script>
+
+</body>
+</html>
